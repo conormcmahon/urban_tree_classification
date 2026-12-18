@@ -1,0 +1,22 @@
+[project]
+name = "urban-tree-classification"
+version = "0.1.0"
+description = "Classify individual urban trees using PlanetScope time series, aerial LiDAR crown metrics, and other datasets."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "numpy>=2.5",
+    "pandas>=3.1",
+    "pyarrow>=26.0",
+    "pyogrio>=0.13",
+    "scikit-learn>=1.10",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2",
+]
