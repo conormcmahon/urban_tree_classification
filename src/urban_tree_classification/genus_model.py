@@ -33,7 +33,7 @@ THREAD_COUNT = max(1, (os.cpu_count() or 2) // 2)
 DEFAULT_TILE_SIZE_M = 1000.0
 
 
-def fit_model(features, genus_codes, class_weight="balanced"):
+def fit_model(features, genus_codes, class_weight="balanced", tree_count=300):
     """Fit the XGBoost genus classifier.
 
     Args:
@@ -41,11 +41,12 @@ def fit_model(features, genus_codes, class_weight="balanced"):
         genus_codes: integer codes; every genus 0..max must be present.
         class_weight: "balanced" gives each genus equal total weight; None
             weights every crown equally (as Miller).
+        tree_count: boosting rounds (lower only for quick tests).
     """
     # 64 bins (default 256) and a fifth of the features per tree train up to 3x
     # faster than the defaults, with equal or slightly better accuracy.
     model = xgboost.XGBClassifier(
-        n_estimators=300,
+        n_estimators=tree_count,
         learning_rate=0.1,
         max_depth=6,
         max_bin=64,

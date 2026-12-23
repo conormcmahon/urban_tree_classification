@@ -94,8 +94,14 @@ def passes_summer_ndvi(table, threshold=SUMMER_NDVI_THRESHOLD):
     return (ndvi > threshold).all(axis=1)
 
 
-def build_training_table(labels_path, metrics_path, polygon_path, planetscope_path, planetscope_columns):
+def build_training_table(
+    labels_path, metrics_path, polygon_path, planetscope_path, planetscope_columns, all_genera=False, summer_ndvi_filter=True
+):
     """Labeled crowns of the common genera with all features.
+
+    With all_genera and summer_ndvi_filter=False the same steps keep crowns
+    of every genus and crowns failing the NDVI filter (for an expanded test
+    set); the columns in_common_genera and passes_summer_ndvi flag them.
 
     Args:
         labels_path: crown labels parquet.
@@ -104,6 +110,8 @@ def build_training_table(labels_path, metrics_path, polygon_path, planetscope_pa
         planetscope_path: per-tree PlanetScope features parquet (index treeid).
         planetscope_columns: PlanetScope feature columns to load (the summer
             NDVI columns are always loaded, for the filter).
+        all_genera: keep crowns of every genus, not only the common genera.
+        summer_ndvi_filter: drop crowns failing the summer NDVI filter.
 
     Returns:
         (table, genera, funnel): table has one row per crown that passes the
@@ -115,8 +123,10 @@ def build_training_table(labels_path, metrics_path, polygon_path, planetscope_pa
     labels = labels[labels.match_type.isin(LABELED_MATCH_TYPES) & labels.genus.notna()]
     genera = common_genera(labels)
     funnel = [("Labeled crowns (single, dominant, same-genus merged)", len(labels))]
-    labels = labels[labels.genus.isin(genera)]
-    funnel.append((f"In the {len(genera)} common genera", len(labels)))
+    labels = labels.assign(in_common_genera=labels.genus.isin(genera))
+    if not all_genera:
+        labels = labels[labels.in_common_genera]
+        funnel.append((f"In the {len(genera)} common genera", len(labels)))
 
     metrics = pd.read_parquet(metrics_path, columns=["polygon_id", "tile", *LIDAR_FEATURES])
     table = labels.merge(metrics, on="polygon_id", how="inner")
@@ -128,8 +138,10 @@ def build_training_table(labels_path, metrics_path, polygon_path, planetscope_pa
     table = table.merge(planetscope, left_on="tree_id", right_index=True, how="inner")
     funnel.append(("With PlanetScope samples at the labeling stem", len(table)))
 
-    table = table[passes_summer_ndvi(table)]
-    funnel.append(("Summer NDVI > 0.3 in every year 2018-2025", len(table)))
+    table["passes_summer_ndvi"] = passes_summer_ndvi(table)
+    if summer_ndvi_filter:
+        table = table[table.passes_summer_ndvi]
+        funnel.append(("Summer NDVI > 0.3 in every year 2018-2025", len(table)))
     table = table.dropna(subset=list(planetscope_columns))
     funnel.append(("Complete PlanetScope features", len(table)))
 
