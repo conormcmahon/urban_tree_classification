@@ -35,6 +35,7 @@ DEFAULT_OUTPUT = "/mnt/e/Philadelphia/LiDAR/outputs/classification/temporal_comp
 
 ALL_YEARS = ((2018, 2025), (2021, 2025))  # 4b and 8b windows of the main run.
 PERIODS = ("month", 14, 10, 7)
+UNPOOLED_PERIODS = ("month", 14, 10, 7)
 
 
 def year_window(first, last):
@@ -43,15 +44,21 @@ def year_window(first, last):
 
 
 def make_configs():
-    """Period lengths for all years and for the last 3 years; fewer years at monthly periods."""
+    """Period lengths for all years and the last 3 years; fewer years at monthly periods; single years."""
     windows = {"2018-2025": ALL_YEARS, "2023-2025": year_window(2023, 2025)}
     configs = []
     for window_name, (four_band, eight_band) in windows.items():
         for period in PERIODS:
             configs.append(planetscope.TemporalConfig(f"{window_name}_{period}", four_band, eight_band, period))
-    for first, last in ((2021, 2025), (2021, 2023), (2024, 2025), (2025, 2025)):
+    for first, last in ((2021, 2025), (2021, 2023), (2024, 2025)):
         four_band, eight_band = year_window(first, last)
         configs.append(planetscope.TemporalConfig(f"{first}-{last}_month", four_band, eight_band, "month"))
+    # Single years, for unpooled (per-year) features. 8-band composites of
+    # 2018-2020 are built but unused (too few 8-band scenes).
+    for year in range(ALL_YEARS[0][0], ALL_YEARS[0][1] + 1):
+        four_band, eight_band = year_window(year, year)
+        for period in UNPOOLED_PERIODS:
+            configs.append(planetscope.TemporalConfig(f"{year}-{year}_{period}", four_band, eight_band, period))
     return configs
 
 

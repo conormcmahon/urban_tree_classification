@@ -5,7 +5,7 @@ window and a period length: calendar month or 14/10/7-day bins), builds
 Miller-style features (band-pair indices and per-tree z-scores) and
 cross-validates the PlanetScope + LiDAR genus classifier on the same crowns
 as run_genus_classifier.py (labeled common-genus crowns passing the 2018-2025
-summer NDVI filter), with the same tile-grouped folds.
+summer NDVI filter), with the same spatial-tile-grouped folds.
 
 Shorter periods and fewer years leave some periods empty. Three ways of
 handling them are compared wherever gaps occur:
@@ -59,6 +59,12 @@ def parse_arguments():
     parser.add_argument("--planetscope", default=DEFAULT_PLANETSCOPE, help="Main feature table (for the NDVI filter).")
     parser.add_argument("--composites", default=DEFAULT_COMPOSITES)
     parser.add_argument("--output", default=DEFAULT_OUTPUT)
+    parser.add_argument(
+        "--tile-size-m",
+        type=float,
+        default=genus_model.DEFAULT_TILE_SIZE_M,
+        help="Side of the square spatial tiles that group cross-validation folds (default: %(default)s m).",
+    )
     parser.add_argument("--configs", nargs="*", default=None, help="Run only these config names.")
     return parser.parse_args()
 
@@ -146,7 +152,7 @@ def run_config(config, table, genus_codes, folds, lidar, composites_directory):
     return rows, {**description, **gaps}
 
 
-def write_report(output_directory, results, gaps, funnel_crowns):
+def write_report(output_directory, results, gaps, funnel_crowns, tile_size_m):
     main = results[results.evaluated_on == "all crowns"].pivot_table(
         index=["config", "years_4b", "years_8b", "periods_per_year"], columns="variant", values="balanced_accuracy"
     ).reset_index()
@@ -156,7 +162,7 @@ def write_report(output_directory, results, gaps, funnel_crowns):
         "# Temporal sensitivity: year window and compositing period (PlanetScope + LiDAR)",
         "",
         f"{funnel_crowns} crowns (labeled, 15 common genera, summer NDVI > 0.3 every year 2018-2025), "
-        "5-fold cross-validation grouped by LiDAR tile, balanced class weights. Scores are balanced accuracy "
+        f"5-fold cross-validation grouped by {tile_size_m:g} m spatial tiles, XGBoost, balanced class weights. Scores are balanced accuracy "
         "(chance 0.067) unless noted; full scores in temporal_experiments.csv.",
         "Periods: calendar months (12/year) or fixed bins of 14, 10 or 7 days (26, 36, 52/year), each averaged "
         "across the years of the window. 8-band data starts in 2021 in the 8-year window.",
@@ -194,7 +200,8 @@ def main():
     )
     print(funnel.to_string(index=False))
     genus_codes = pd.Categorical(table.genus, categories=genera).codes.astype(int)
-    folds = genus_model.tile_folds(genus_codes, table.tile.to_numpy())
+    table["cv_tile"] = genus_model.grid_tiles(table.x_m, table.y_m, arguments.tile_size_m)
+    folds = genus_model.tile_folds(genus_codes, table.cv_tile.to_numpy())
     lidar = table[training_table.LIDAR_FEATURES].to_numpy("float32")
 
     configs = pd.read_csv(composites_directory / "configs.csv").to_dict("records")
@@ -214,7 +221,7 @@ def main():
 
     results, gaps = pd.DataFrame(all_rows), pd.DataFrame(gap_rows)
     gap_columns = ["config", "periods_per_year", "share_trees_with_gaps", "4b_share_values_empty", "8b_share_values_empty"]
-    write_report(output_directory, results, gaps[gap_columns], len(table))
+    write_report(output_directory, results, gaps[gap_columns], len(table), arguments.tile_size_m)
     print(f"Wrote {output_directory / 'temporal_experiments_report.md'}")
 
 

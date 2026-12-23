@@ -1,31 +1,68 @@
 """Genus classifier, spatially grouped cross-validation and scoring.
 
-The model is scikit-learn's histogram gradient boosting with balanced class
-weights (the same settings as the LiDAR-only genus exploration in
-urban_lidar_processing, so results are comparable). Miller et al. used
-XGBoost with an unweighted 80/20 random split; gradient boosting is the
-same model family.
+The model is XGBoost (as in Miller et al.) with a fixed number of trees and
+balanced class weights. Unlike Miller et al., there is no early stopping:
+their script stops on the test set, which makes its scores optimistic.
+(Results before 2026-12-18 used scikit-learn's HistGradientBoosting, which
+needed too much memory for thousands of features.)
 
-Folds are grouped by LiDAR tile (StratifiedGroupKFold), so neighbouring
-street trees, which are often the same genus and planted together, are
-never split between training and test.
+Folds are grouped by square spatial tiles of a chosen size (a grid over
+crown centroids; StratifiedGroupKFold), so neighbouring street trees, which
+are often the same genus and planted together, are never split between
+training and test. The grid is independent of how the LiDAR provider tiled
+its data, so the same design carries to other cities.
 """
+
+import os
 
 import numpy as np
 import pandas as pd
-import sklearn.ensemble
 import sklearn.metrics
 import sklearn.model_selection
+import sklearn.utils.class_weight
+import xgboost
 
 FOLD_COUNT = 5
 RANDOM_SEED = 0
 
+# One thread per physical core: hyperthreads slowed XGBoost down in tests.
+THREAD_COUNT = max(1, (os.cpu_count() or 2) // 2)
 
-def make_model(class_weight="balanced"):
-    """Gradient boosting classifier; class_weight=None weights every crown equally (as Miller)."""
-    return sklearn.ensemble.HistGradientBoostingClassifier(
-        max_iter=300, learning_rate=0.1, class_weight=class_weight, random_state=RANDOM_SEED
+# Side of the square cross-validation tiles. Philadelphia's LiDAR tiles are
+# 3,000 US survey feet (914 m); 1 km is the nearest round size.
+DEFAULT_TILE_SIZE_M = 1000.0
+
+
+def fit_model(features, genus_codes, class_weight="balanced"):
+    """Fit the XGBoost genus classifier.
+
+    Args:
+        features: 2-D float32 array (crowns x features); NaN allowed.
+        genus_codes: integer codes; every genus 0..max must be present.
+        class_weight: "balanced" gives each genus equal total weight; None
+            weights every crown equally (as Miller).
+    """
+    # 64 bins (default 256) and a fifth of the features per tree train up to 3x
+    # faster than the defaults, with equal or slightly better accuracy.
+    model = xgboost.XGBClassifier(
+        n_estimators=300,
+        learning_rate=0.1,
+        max_depth=6,
+        max_bin=64,
+        colsample_bytree=0.2,
+        tree_method="hist",
+        n_jobs=THREAD_COUNT,
+        random_state=RANDOM_SEED,
     )
+    weights = sklearn.utils.class_weight.compute_sample_weight(class_weight, genus_codes)
+    return model.fit(features, genus_codes, sample_weight=weights)
+
+
+def grid_tiles(x_m, y_m, tile_size_m=DEFAULT_TILE_SIZE_M):
+    """Tile label ("column_row") of each point on a square grid anchored at the CRS origin."""
+    columns = np.floor(np.asarray(x_m) / tile_size_m).astype(np.int64)
+    rows = np.floor(np.asarray(y_m) / tile_size_m).astype(np.int64)
+    return np.char.add(np.char.add(columns.astype(str), "_"), rows.astype(str))
 
 
 def tile_folds(genus_codes, tiles, fold_count=FOLD_COUNT):
@@ -62,7 +99,7 @@ def cross_validated_predictions(
             random subset of each fold's training crowns as large as the
             number with size_matched_to True (a control for train_mask that
             removes as many crowns at random).
-        class_weight: passed to make_model.
+        class_weight: passed to fit_model.
 
     Returns:
         Integer array of predicted genus codes; -1 for crowns in no test fold
@@ -75,7 +112,7 @@ def cross_validated_predictions(
             train = train[train_mask[train]]
         if size_matched_to is not None:
             train = random.choice(train, size=int(size_matched_to[train].sum()), replace=False)
-        model = make_model(class_weight).fit(features[train], genus_codes[train])
+        model = fit_model(features[train], genus_codes[train], class_weight)
         predicted[test] = model.predict(features[test])
     return predicted
 

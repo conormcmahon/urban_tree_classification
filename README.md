@@ -15,7 +15,7 @@ LiDAR crown metrics and crown labels come from the companion `urban_lidar_proces
 
     It also computes summer NDVI per year.
   - `training_table.py`: joins crown labels, LiDAR crown metrics, crown size and PlanetScope features; applies the summer NDVI filter.
-  - `genus_model.py`: gradient boosting genus classifier, tile-grouped cross-validation and scores.
+  - `genus_model.py`: gradient boosting genus classifier, cross-validation grouped by a square spatial grid (default 1 km tiles) and scores.
 - `scripts/`
   - `build_planetscope_features.py`: builds the per-tree feature table and a data-loss report.
   - `run_genus_classifier.py`: feature-set comparison and tree-size sensitivity tests.

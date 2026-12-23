@@ -1,7 +1,7 @@
 """How much do validation design and class weighting change the scores?
 
 Scores the same crowns and features as run_genus_classifier.py under:
-  tile-grouped 5-fold CV (our default: no LiDAR tile in both training and test);
+  tile-grouped 5-fold CV (our default: no square spatial tile in both training and test);
   random stratified 5-fold CV (neighbouring trees can be split between them);
   a single random 80/20 split (Miller et al.).
 Each is run with balanced class weights (ours) and unweighted (Miller), for
@@ -43,6 +43,12 @@ def parse_arguments():
     parser.add_argument("--polygons", default=DEFAULT_POLYGONS)
     parser.add_argument("--planetscope", default=DEFAULT_PLANETSCOPE)
     parser.add_argument("--output", default=DEFAULT_OUTPUT)
+    parser.add_argument(
+        "--tile-size-m",
+        type=float,
+        default=genus_model.DEFAULT_TILE_SIZE_M,
+        help="Side of the square spatial tiles that group cross-validation folds (default: %(default)s m).",
+    )
     return parser.parse_args()
 
 
@@ -58,9 +64,10 @@ def main():
         arguments.labels, arguments.metrics, arguments.polygons, arguments.planetscope, planetscope_columns
     )
     genus_codes = pd.Categorical(table.genus, categories=genera).codes.astype(int)
+    table["cv_tile"] = genus_model.grid_tiles(table.x_m, table.y_m, arguments.tile_size_m)
 
     designs = {
-        "tile-grouped 5-fold": genus_model.tile_folds(genus_codes, table.tile.to_numpy()),
+        f"{arguments.tile_size_m:g} m tile-grouped 5-fold": genus_model.tile_folds(genus_codes, table.cv_tile.to_numpy()),
         "random 5-fold": genus_model.random_folds(genus_codes),
         "random 80/20 holdout (Miller)": genus_model.random_holdout(len(table)),
     }

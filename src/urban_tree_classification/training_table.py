@@ -6,7 +6,7 @@ Joins four inputs, all produced elsewhere:
   label_crowns.py;
 - LiDAR crown metrics per polygon (the 35 Alonzo + Miller metrics and the
   LiDAR tile), from urban_lidar_processing's merge_crown_metrics.py;
-- crown polygon areas (SHAPE_Area of the crown polygons);
+- crown polygon geometry (area, equal-area diameter and centroid, in meters);
 - PlanetScope features per stem tree id (build_planetscope_features.py).
 
 PlanetScope features are joined on the labeling stem (tree_id), because
@@ -22,6 +22,8 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 import pyogrio
+import pyproj
+import shapely
 
 # Match types (from urban_lidar_processing.crown_labels) usable as labels.
 LABELED_MATCH_TYPES = ("single_stem", "dominant_stem", "same_genus_merged")
@@ -42,8 +44,6 @@ LIDAR_FEATURES = [feature for group in LIDAR_FEATURE_GROUPS.values() for feature
 SUMMER_NDVI_PREFIX = "summer_ndvi_"
 SUMMER_NDVI_THRESHOLD = 0.3  # Miller et al. (after Thapa et al.): every year must exceed this.
 
-SQUARE_FEET_TO_SQUARE_METERS = 0.09290304
-
 
 def common_genera(labels, coverage=COMMON_GENUS_COVERAGE):
     """The fewest genera, most common first, covering `coverage` of labeled crowns."""
@@ -53,21 +53,37 @@ def common_genera(labels, coverage=COMMON_GENUS_COVERAGE):
     return genus_counts.index[:count].tolist()
 
 
-def read_crown_areas(polygon_path, polygon_id_field="OBJECTID", area_field="SHAPE_Area"):
-    """Crown area (m^2) and equal-area crown diameter (m) per polygon.
+def crs_meters_per_unit(crs):
+    """Meters per horizontal unit of a projected CRS (e.g. 0.3048006 for US survey feet)."""
+    crs = pyproj.CRS.from_user_input(crs)
+    if not crs.is_projected:
+        raise ValueError(f"Crown polygons must be in a projected CRS, not {crs.name}.")
+    return crs.axis_info[0].unit_conversion_factor
 
-    The polygon layer's area field is in square feet (EPSG:2272 for the
-    Philadelphia UVM polygons).
+
+def read_crown_geometry(polygon_path, polygon_id_field="OBJECTID"):
+    """Crown area, equal-area diameter and centroid per polygon, in meters.
+
+    Units come from the layer's CRS, so any projected CRS works (the
+    Philadelphia UVM polygons are in US survey feet, EPSG:2272).
+
+    Returns:
+        DataFrame with polygon_id, crown_area_m2, crown_diameter_m and the
+        centroid x_m, y_m (CRS coordinates scaled to meters; used to grid
+        crowns into spatial tiles for cross-validation).
     """
-    # Attributes only (no geometry), as an Arrow table: no geopandas needed.
-    _, attributes = pyogrio.read_arrow(polygon_path, columns=[polygon_id_field, area_field], read_geometry=False)
-    polygons = attributes.to_pandas()
-    area = polygons[area_field].to_numpy() * SQUARE_FEET_TO_SQUARE_METERS
+    metadata, table = pyogrio.read_arrow(polygon_path, columns=[polygon_id_field])
+    meters_per_unit = crs_meters_per_unit(metadata["crs"])
+    geometry = shapely.from_wkb(table[metadata["geometry_name"] or "wkb_geometry"].to_numpy(zero_copy_only=False))
+    area = shapely.area(geometry) * meters_per_unit**2
+    centroids = shapely.centroid(geometry)
     return pd.DataFrame(
         {
-            "polygon_id": polygons[polygon_id_field].to_numpy(),
+            "polygon_id": table[polygon_id_field].to_numpy(),
             "crown_area_m2": area,
             "crown_diameter_m": 2.0 * np.sqrt(area / np.pi),
+            "x_m": shapely.get_x(centroids) * meters_per_unit,
+            "y_m": shapely.get_y(centroids) * meters_per_unit,
         }
     )
 
@@ -84,7 +100,7 @@ def build_training_table(labels_path, metrics_path, polygon_path, planetscope_pa
     Args:
         labels_path: crown labels parquet.
         metrics_path: LiDAR crown metrics parquet.
-        polygon_path: crown polygon layer (for areas).
+        polygon_path: crown polygon layer (for size and location).
         planetscope_path: per-tree PlanetScope features parquet (index treeid).
         planetscope_columns: PlanetScope feature columns to load (the summer
             NDVI columns are always loaded, for the filter).
@@ -105,7 +121,7 @@ def build_training_table(labels_path, metrics_path, polygon_path, planetscope_pa
     metrics = pd.read_parquet(metrics_path, columns=["polygon_id", "tile", *LIDAR_FEATURES])
     table = labels.merge(metrics, on="polygon_id", how="inner")
     funnel.append(("With LiDAR crown metrics", len(table)))
-    table = table.merge(read_crown_areas(polygon_path), on="polygon_id", how="left")
+    table = table.merge(read_crown_geometry(polygon_path), on="polygon_id", how="left")
 
     ndvi_columns = [c for c in pq.read_schema(planetscope_path).names if c.startswith(SUMMER_NDVI_PREFIX)]
     planetscope = pd.read_parquet(planetscope_path, columns=[*ndvi_columns, *planetscope_columns])

@@ -33,3 +33,21 @@ def test_training_filter_and_size_matched_control_train_on_fewer_crowns():
     ):
         assert (predicted >= 0).all()  # Every crown is predicted.
         assert genus_model.scores(codes, predicted)["overall_accuracy"] > 0.9
+
+
+def test_grid_tiles_square_cells_including_negative_coordinates():
+    from urban_tree_classification import genus_model
+
+    tiles = genus_model.grid_tiles([0.0, 999.0, 1000.0, -1.0, 2500.0], [0.0, 999.0, 0.0, 0.0, 3100.0], tile_size_m=1000.0)
+    assert list(tiles) == ["0_0", "0_0", "1_0", "-1_0", "2_3"]
+
+
+def test_crs_meters_per_unit():
+    import pytest
+
+    from urban_tree_classification import training_table
+
+    assert abs(training_table.crs_meters_per_unit("EPSG:2272") - 0.3048006096) < 1e-9  # US survey feet
+    assert training_table.crs_meters_per_unit("EPSG:32618") == 1.0  # UTM, meters
+    with pytest.raises(ValueError):
+        training_table.crs_meters_per_unit("EPSG:4326")  # Geographic degrees.
